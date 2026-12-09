@@ -3664,12 +3664,11 @@ function scheduleKnownOrderDetailsRefresh(order)
     return false
   end
   if orderDetailsNeverCompleted(order) then
-    -- List cards carry "Bestellung aufgegeben"; seeded bookingDate unlocks retry.
     if type(order.bookingDate) == 'number' and order.bookingDate ~= invalidDate then
       order.detailsDate=1
       return true
     end
-    -- Failed details without a list date: keep missing-date backoff (#3).
+    -- #3: keep missing-date backoff until a list bookingDate arrives.
     if type(order.detailsDate) == 'number' and order.detailsDate > now then
       return false
     end
@@ -9314,7 +9313,6 @@ function fetchPendingOrderDetails(accountNumber, now)
   end
   local detailsLimit=config.limitOrders
 
-  -- Combined: details per discovered sub-account session (personal vs business).
   if isCombinedMoneyMoneyAccount(accountNumber) then
     local discovered=LocalStorage and LocalStorage.discoveredSubAccounts
     if type(discovered) == 'table' and #discovered > 0 then
@@ -9331,7 +9329,7 @@ function fetchPendingOrderDetails(accountNumber, now)
           end
         end
       end
-      -- Kind-less cache rows (pre-discovery) still need a combined details pass.
+      -- Pre-discovery cache rows without subAccountKind.
       if fetchState.counter < detailsLimit then
         local remaining={}
         for _,entry in ipairs(ordersNeedingDetailsForAccount(accountNumber, now)) do
