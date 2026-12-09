@@ -658,6 +658,16 @@ function orderHasPositions(order)
   return false
 end
 
+function orderHasReturnedPositions(order)
+  if type(order) ~= 'table' or type(order.returnedPositions) ~= 'table' then
+    return false
+  end
+  for _ in pairs(order.returnedPositions) do
+    return true
+  end
+  return false
+end
+
 --- @function emitAccountKey
 -- MoneyMoney accountNumber used as key in emittedAccounts maps.
 -- Every spelling of the login email collapses onto the same combined key.
@@ -1208,7 +1218,7 @@ end
 local baseurl='https://www'..const.domain
 
 -- NOTE: version must be a Lua number (no letters).
-WebBanking{version  = 2.10,
+WebBanking{version  = 2.11,
   url         = baseurl,
   services    = const.services,
   description = const.description}
@@ -3484,10 +3494,34 @@ function getOrderDetails(order)
   return parsed
 end
 
+--- Bestellung aufgegeben / Ordered on from a list card, when present in plaintext.
+function getOrderDateFromListCard(card)
+  if card == nil then
+    return invalidDate
+  end
+  local label=card:xpath(
+    './/span[contains(@class,"a-text-caps") and ('
+      ..'contains(normalize-space(.),"Bestellung aufgegeben")'
+      ..' or contains(normalize-space(.),"Ordered on"))]')
+  if label:length() == 0 then
+    return invalidDate
+  end
+  local dateNode=label:get(1):xpath(
+    './ancestor::div[contains(@class,"a-column")][1]//span[contains(@class,"aok-break-word")]')
+  if dateNode:length() == 0 then
+    dateNode=label:get(1):xpath(
+      './ancestor::div[contains(@class,"a-row")]/following-sibling::div[1]//span')
+  end
+  if dateNode:length() == 0 then
+    return invalidDate
+  end
+  return getDate(dateNode:get(1):text())
+end
+
 --- @function getOrdersFromSummary
 -- 2024+ layout: order cards (div.order-card) carry the order code in their
--- data-csa-c-slot-id attribute even though the card body is encrypted. We only
--- enumerate the codes here; getOrderDetails fills in everything else.
+-- data-csa-c-slot-id attribute. When the list exposes "Bestellung aufgegeben",
+-- seed bookingDate so cutoffs/sorting work before details load.
 function getOrdersFromSummary(html)
   local orders={}
   if html == nil then
@@ -3499,7 +3533,12 @@ function getOrdersFromSummary(html)
       orderCode=getOrderCode(card:html())
     end
     if orderCode ~= nil and orders[orderCode] == nil then
-      orders[orderCode]=newMinimalOrderStub(orderCode)
+      local order=newMinimalOrderStub(orderCode)
+      local listDate=getOrderDateFromListCard(card)
+      if listDate ~= invalidDate then
+        order.bookingDate=listDate
+      end
+      orders[orderCode]=order
     end
     debugBuffer.flush()
     debugBuffer.context=''
@@ -3599,23 +3638,47 @@ function assignSubAccountMeta(order, subAccountLabel, kind)
   end
 end
 
+--- True when details were never successfully parsed (no purchase/return lines).
+function orderDetailsNeverCompleted(order)
+  if type(order) ~= 'table' then
+    return false
+  end
+  if order.detailsParsed == true then
+    return false
+  end
+  if orderHasPositions(order) or orderHasReturnedPositions(order) then
+    return false
+  end
+  return true
+end
+
 --- @function scheduleKnownOrderDetailsRefresh
--- Incremental harvest: known Bestellnummer reappearing in the window re-queues details
--- so refunds/returns are picked up without the obsolete message-center scrape.
+-- Re-queue details when a known order reappears on the list.
+-- Incomplete stubs with a list bookingDate requeue even outside incremental refresh.
 function scheduleKnownOrderDetailsRefresh(order)
   if type(order) ~= 'table' or LocalStorage == nil then
     return false
   end
-  local refreshSince=LocalStorage.refreshSince
   local now=os.time()
-  if not isIncrementalMoneyMoneyRefresh(refreshSince, now) then
-    return false
-  end
   if type(order.detailsDate) == 'number' and order.detailsDate <= 1 then
     return false
   end
-  -- Missing-date backoff (#3): do not clear a future detailsDate when bookingDate
-  -- is still invalid. Dated orders keep the reset so refund/return rescans work.
+  if orderDetailsNeverCompleted(order) then
+    if type(order.bookingDate) == 'number' and order.bookingDate ~= invalidDate then
+      order.detailsDate=1
+      return true
+    end
+    -- #3: keep missing-date backoff until a list bookingDate arrives.
+    if type(order.detailsDate) == 'number' and order.detailsDate > now then
+      return false
+    end
+    order.detailsDate=1
+    return true
+  end
+  local refreshSince=LocalStorage.refreshSince
+  if not isIncrementalMoneyMoneyRefresh(refreshSince, now) then
+    return false
+  end
   if (type(order.bookingDate) ~= 'number' or order.bookingDate == invalidDate)
       and type(order.detailsDate) == 'number' and order.detailsDate > now then
     return false
@@ -3674,6 +3737,12 @@ function upsertOrderInCache(orderCache, orderCode, orderStub, subAccountLabel, k
   local existing=orderCache[orderCode]
   if existing ~= nil then
     assignSubAccountMeta(existing, subAccountLabel, kind)
+    if type(orderStub) == 'table'
+        and type(orderStub.bookingDate) == 'number'
+        and orderStub.bookingDate ~= invalidDate
+        and (type(existing.bookingDate) ~= 'number' or existing.bookingDate == invalidDate) then
+      existing.bookingDate=orderStub.bookingDate
+    end
     scheduleKnownOrderDetailsRefresh(existing)
     return false
   end
@@ -5501,8 +5570,9 @@ function scanWindowExpandedSinceLastHarvest()
   if configured == nil then
     return false
   end
+  -- Absent watermark is not an expansion; next completed harvest seeds it.
   if previous == nil then
-    return orderCacheHasOrders() and configured > 0
+    return false
   end
   if previous <= 0 then
     return false
@@ -9222,16 +9292,16 @@ function fetchOrderDetailsBatch(pendingDetails, now, detailsLimit, fetchState)
 end
 
 function fetchDetailsInSubAccountSession(kind, accountNumber, now, detailsLimit, fetchState)
+  local pending=ordersNeedingDetailsForAccount(accountNumber, now)
+  if type(pending) ~= 'table' or #pending == 0 then
+    return nil
+  end
   local sessionErr=ensureAmazonSubAccountSession(kind)
   if sessionErr ~= nil then
     MM.printStatus("Amazon: "..sessionErr)
     return sessionErr
   end
-  fetchOrderDetailsBatch(
-    ordersNeedingDetailsForAccount(accountNumber, now),
-    now,
-    detailsLimit,
-    fetchState)
+  fetchOrderDetailsBatch(pending, now, detailsLimit, fetchState)
   return nil
 end
 
@@ -9243,7 +9313,7 @@ function fetchPendingOrderDetails(accountNumber, now)
   end
   local detailsLimit=config.limitOrders
 
-  if isCombinedInitialSyncDetailsFetch(accountNumber) then
+  if isCombinedMoneyMoneyAccount(accountNumber) then
     local discovered=LocalStorage and LocalStorage.discoveredSubAccounts
     if type(discovered) == 'table' and #discovered > 0 then
       for _, sub in ipairs(discovered) do
@@ -9259,10 +9329,25 @@ function fetchPendingOrderDetails(accountNumber, now)
           end
         end
       end
+      -- Pre-discovery cache rows without subAccountKind.
+      if fetchState.counter < detailsLimit then
+        local remaining={}
+        for _,entry in ipairs(ordersNeedingDetailsForAccount(accountNumber, now)) do
+          local kind=entry.order and entry.order.subAccountKind
+          if kind ~= 'personal' and kind ~= 'business' then
+            remaining[#remaining+1]=entry
+          end
+        end
+        if #remaining > 0 then
+          fetchOrderDetailsBatch(remaining, now, detailsLimit, fetchState)
+        end
+      end
       return fetchState
     end
-    fetchOrderDetailsBatch(ordersNeedingDetailsInCache(now), now, detailsLimit, fetchState)
-    return fetchState
+    if isCombinedInitialSyncDetailsFetch(accountNumber) then
+      fetchOrderDetailsBatch(ordersNeedingDetailsInCache(now), now, detailsLimit, fetchState)
+      return fetchState
+    end
   end
 
   local wantKind=harvestPriorityKindFromAccountNumber(accountNumber)
