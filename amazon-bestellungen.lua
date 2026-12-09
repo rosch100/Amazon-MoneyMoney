@@ -3637,9 +3637,8 @@ function orderDetailsNeverCompleted(order)
 end
 
 --- @function scheduleKnownOrderDetailsRefresh
--- Known Bestellnummer reappearing in the list re-queues details for refunds/returns.
--- Incomplete stubs (no positions yet) always requeue — including during full harvest —
--- so a prior missing-date backoff cannot permanently block import.
+-- Re-queue details when a known order reappears on the list.
+-- Incomplete stubs (no positions) requeue even outside incremental refresh.
 function scheduleKnownOrderDetailsRefresh(order)
   if type(order) ~= 'table' or LocalStorage == nil then
     return false
@@ -5549,8 +5548,7 @@ function scanWindowExpandedSinceLastHarvest()
   if configured == nil then
     return false
   end
-  -- Missing watermark after upgrade/import: seed on next successful harvest,
-  -- do not treat as an expanded window (that forced a full ABA replay).
+  -- Absent watermark is not an expansion; next completed harvest seeds it.
   if previous == nil then
     return false
   end
@@ -9293,9 +9291,7 @@ function fetchPendingOrderDetails(accountNumber, now)
   end
   local detailsLimit=config.limitOrders
 
-  -- Combined accounts (initial sync and later): fetch details inside each
-  -- discovered sub-account session so personal order pages are not opened
-  -- while the Business session is still active after ABA.
+  -- Combined: details per discovered sub-account session (personal vs business).
   if isCombinedMoneyMoneyAccount(accountNumber) then
     local discovered=LocalStorage and LocalStorage.discoveredSubAccounts
     if type(discovered) == 'table' and #discovered > 0 then

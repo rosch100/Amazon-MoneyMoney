@@ -1,5 +1,4 @@
--- Incomplete OrderCache stubs reappearing on the list must requeue details
--- even during a non-incremental refresh (e.g. after scan-window watermark seed).
+-- Incomplete stubs on the list requeue details outside incremental refresh.
 -- Run: test/run.sh test/test_incomplete_stub_details_requeue.lua
 package.path = "./test/?.lua;" .. package.path
 local mm = require("mm_shim")
