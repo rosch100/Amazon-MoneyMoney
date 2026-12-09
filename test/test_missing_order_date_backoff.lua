@@ -1,4 +1,5 @@
--- Issue #3: Bestelldetails ohne parsebares orderDate dürfen nicht bei jedem Abruf erneut geladen werden.
+-- Issue #3: Detail pages without a parseable orderDate schedule a future backoff.
+-- List cards normally seed bookingDate; only then is retry unlocked immediately.
 -- Run: test/run.sh test/test_missing_order_date_backoff.lua
 package.path = "./test/?.lua;" .. package.path
 local mm = require("mm_shim")
@@ -13,7 +14,6 @@ local function page(inner)
   return mm.HTML('<html><body><div id="orderDetails" class="a-section">' .. inner .. '</div></body></html>')
 end
 
--- Seitenvarianten mit Root-Text, aber ohne parsebares orderDate (Harness issue3).
 local variants = {
   missing_component = '<div data-component="orderId">303-9800000-3000000</div><div data-component="purchasedItems">Artikel</div>',
   empty_component   = '<div data-component="orderDate"></div><div data-component="orderId">303-9800000-3000000</div>',
@@ -39,8 +39,6 @@ for name, inner in pairs(variants) do
     name .. ": order without date must not be due again on the next refresh")
 end
 
--- List reappearance: incomplete stubs (no positions) must requeue despite a
--- future detailsDate; completed-but-undated entries keep the #3 backoff.
 env.LocalStorage = {
   OrderCache = { ["303-9800000-3000000"] = { orderTotal = 1 } },
   refreshSince = now - (3 * 24 * 60 * 60),
@@ -49,27 +47,29 @@ local futureDetails = now + (7 * 24 * 60 * 60)
 assert(env.isIncrementalMoneyMoneyRefresh(env.LocalStorage.refreshSince, now) == true,
   "fixture must be an incremental MoneyMoney refresh")
 
-local incomplete = {
+-- Failed details, still no list bookingDate: keep #3 backoff.
+local deferred = {
   orderCode = "303-9800000-3000000",
   bookingDate = INVALID,
   detailsDate = futureDetails,
   orderPositions = {},
 }
-assert(env.scheduleKnownOrderDetailsRefresh(incomplete) == true,
-  "incomplete stub without positions must requeue on list reappearance")
-assert(incomplete.detailsDate == 1,
-  "incomplete stub detailsDate must reset to due")
+assert(env.scheduleKnownOrderDetailsRefresh(deferred) == false,
+  "incomplete stub without list bookingDate must keep missing-date backoff")
+assert(deferred.detailsDate == futureDetails,
+  "future detailsDate must be preserved until a list bookingDate arrives")
 
-local undatedComplete = {
-  orderCode = "303-9800000-3000002",
-  bookingDate = INVALID,
+-- Same stub after list card seeds bookingDate: retry immediately.
+local fromList = {
+  orderCode = "303-9800000-3000000",
+  bookingDate = os.time({ year = 2026, month = 11, day = 30 }),
   detailsDate = futureDetails,
-  orderPositions = { { purpose = "Item", amount = 1000, qty = 1 } },
+  orderPositions = {},
 }
-assert(env.scheduleKnownOrderDetailsRefresh(undatedComplete) == false,
-  "completed undated entry must keep missing-date backoff on list reappearance")
-assert(undatedComplete.detailsDate == futureDetails,
-  "future detailsDate must be preserved for completed undated entries")
+assert(env.scheduleKnownOrderDetailsRefresh(fromList) == true,
+  "list bookingDate must unlock details retry for incomplete stubs")
+assert(fromList.detailsDate == 1,
+  "detailsDate must reset once the list provides a bookingDate")
 
 local dated = {
   orderCode = "303-9800000-3000001",

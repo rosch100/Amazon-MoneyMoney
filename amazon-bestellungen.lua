@@ -658,6 +658,16 @@ function orderHasPositions(order)
   return false
 end
 
+function orderHasReturnedPositions(order)
+  if type(order) ~= 'table' or type(order.returnedPositions) ~= 'table' then
+    return false
+  end
+  for _ in pairs(order.returnedPositions) do
+    return true
+  end
+  return false
+end
+
 --- @function emitAccountKey
 -- MoneyMoney accountNumber used as key in emittedAccounts maps.
 -- Every spelling of the login email collapses onto the same combined key.
@@ -3628,17 +3638,23 @@ function assignSubAccountMeta(order, subAccountLabel, kind)
   end
 end
 
---- True when the cache entry never received usable detail positions.
+--- True when details were never successfully parsed (no purchase/return lines).
 function orderDetailsNeverCompleted(order)
   if type(order) ~= 'table' then
     return false
   end
-  return not orderHasPositions(order)
+  if order.detailsParsed == true then
+    return false
+  end
+  if orderHasPositions(order) or orderHasReturnedPositions(order) then
+    return false
+  end
+  return true
 end
 
 --- @function scheduleKnownOrderDetailsRefresh
 -- Re-queue details when a known order reappears on the list.
--- Incomplete stubs (no positions) requeue even outside incremental refresh.
+-- Incomplete stubs with a list bookingDate requeue even outside incremental refresh.
 function scheduleKnownOrderDetailsRefresh(order)
   if type(order) ~= 'table' or LocalStorage == nil then
     return false
@@ -3648,6 +3664,15 @@ function scheduleKnownOrderDetailsRefresh(order)
     return false
   end
   if orderDetailsNeverCompleted(order) then
+    -- List cards carry "Bestellung aufgegeben"; seeded bookingDate unlocks retry.
+    if type(order.bookingDate) == 'number' and order.bookingDate ~= invalidDate then
+      order.detailsDate=1
+      return true
+    end
+    -- Failed details without a list date: keep missing-date backoff (#3).
+    if type(order.detailsDate) == 'number' and order.detailsDate > now then
+      return false
+    end
     order.detailsDate=1
     return true
   end
@@ -3655,8 +3680,6 @@ function scheduleKnownOrderDetailsRefresh(order)
   if not isIncrementalMoneyMoneyRefresh(refreshSince, now) then
     return false
   end
-  -- Missing-date backoff (#3): do not clear a future detailsDate when bookingDate
-  -- is still invalid. Dated completed orders keep the reset for refund/return rescans.
   if (type(order.bookingDate) ~= 'number' or order.bookingDate == invalidDate)
       and type(order.detailsDate) == 'number' and order.detailsDate > now then
     return false
@@ -9270,16 +9293,16 @@ function fetchOrderDetailsBatch(pendingDetails, now, detailsLimit, fetchState)
 end
 
 function fetchDetailsInSubAccountSession(kind, accountNumber, now, detailsLimit, fetchState)
+  local pending=ordersNeedingDetailsForAccount(accountNumber, now)
+  if type(pending) ~= 'table' or #pending == 0 then
+    return nil
+  end
   local sessionErr=ensureAmazonSubAccountSession(kind)
   if sessionErr ~= nil then
     MM.printStatus("Amazon: "..sessionErr)
     return sessionErr
   end
-  fetchOrderDetailsBatch(
-    ordersNeedingDetailsForAccount(accountNumber, now),
-    now,
-    detailsLimit,
-    fetchState)
+  fetchOrderDetailsBatch(pending, now, detailsLimit, fetchState)
   return nil
 end
 
@@ -9306,6 +9329,19 @@ function fetchPendingOrderDetails(accountNumber, now)
           if fetchState.counter >= detailsLimit then
             return fetchState
           end
+        end
+      end
+      -- Kind-less cache rows (pre-discovery) still need a combined details pass.
+      if fetchState.counter < detailsLimit then
+        local remaining={}
+        for _,entry in ipairs(ordersNeedingDetailsForAccount(accountNumber, now)) do
+          local kind=entry.order and entry.order.subAccountKind
+          if kind ~= 'personal' and kind ~= 'business' then
+            remaining[#remaining+1]=entry
+          end
+        end
+        if #remaining > 0 then
+          fetchOrderDetailsBatch(remaining, now, detailsLimit, fetchState)
         end
       end
       return fetchState
