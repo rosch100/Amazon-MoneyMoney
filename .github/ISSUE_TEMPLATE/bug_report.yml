@@ -91,7 +91,7 @@ body:
     attributes:
       label: Extension-Version und Quelle
       description: Versionsnummer und ob signiert (moneymoney.app) oder aus diesem Repository
-      placeholder: "z. B. 1.00 aus Repo / signiert von moneymoney.app"
+      placeholder: "z. B. 2.11 aus Repo / signiert von moneymoney.app"
     validations:
       required: true
 
