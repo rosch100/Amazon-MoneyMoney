@@ -272,6 +272,9 @@ local const={
   -- order details page; the order code is appended. The legacy /gp/css/... paths
   -- 301-redirect here. Overridable via the orderDetailsUrl account-setting.
   orderDetailsUrl="/your-orders/order-details?orderID=",
+  -- Amazon Fresh / Whole Foods: retail order-details redirects to UFF grocery HTML.
+  uffOrderDetailsUrl="/uff/your-account/order-details/ref=ppx_hzod_rd_dt_b_fresh_uff_rd?_encoding=UTF8&orderID=",
+  uffOrderDetailsUrlSuffix="&page=itemmod",
   recentMonthsFilter="months-3",
   str2date = {
     Januar=1,
@@ -1218,7 +1221,7 @@ end
 local baseurl='https://www'..const.domain
 
 -- NOTE: version must be a Lua number (no letters).
-WebBanking{version  = 2.11,
+WebBanking{version  = 2.12,
   url         = baseurl,
   services    = const.services,
   description = const.description}
@@ -1780,6 +1783,10 @@ end
 
 function buildDetailsUrl(orderCode)
   return const.orderDetailsUrl..orderCode
+end
+
+function buildUffDetailsUrl(orderCode)
+  return const.uffOrderDetailsUrl..orderCode..const.uffOrderDetailsUrlSuffix
 end
 
 --- Minimal order record when only the order code is known (list enumeration / cache insert).
@@ -3412,16 +3419,224 @@ function getOrderaddress(orderDetails,order)
   end
 end
 
+--- True when HTML looks like Amazon Fresh / Whole Foods UFF grocery details.
+function htmlLooksLikeUffOrderDetails(html)
+  if html == nil then
+    return false
+  end
+  local raw=html:html()
+  if type(raw) ~= 'string' or raw == '' then
+    return false
+  end
+  return stringContainsAnyLiteral(raw, {
+    'uff-order-details',
+    'fresh_uff',
+    '/uff/your-account/order-details',
+    'ppx_hzod_rd_dt_b_fresh_uff',
+  })
+end
+
+--- UFF grocery details root (`#uff-order-details`), or nil when absent/empty.
+function getUffOrderDetailsRoot(html)
+  if html == nil then
+    return nil
+  end
+  local root=html:xpath('//*[@id="uff-order-details" or contains(@id,"uff-order-details")]')
+  if root:text() ~= "" then
+    return root
+  end
+  return nil
+end
+
+--- Fresh/UFF item rows without retail `data-component` anchors.
+function getPositionsFromUffDetails(uffRoot, order)
+  order.orderPositions={}
+  order.returnedPositions={}
+  order.orderSum=0
+  if uffRoot == nil then
+    return
+  end
+  uffRoot:xpath('.//div[contains(@class,"a-fixed-left-grid")]'):each(function(_, grid)
+    local purpose=trim(grid:xpath(
+      './/a[contains(@href,"/gp/product/") or contains(@href,"/dp/")]'):text())
+    if purpose == '' then
+      return
+    end
+    local priceText=grid:xpath('.//*[contains(@class,"a-color-price")]'):text()
+    if priceText == '' then
+      priceText=grid:xpath(
+        './/*[contains(@class,"a-price")]//*[contains(@class,"a-offscreen")]'):text()
+    end
+    if priceText == '' then
+      priceText=grid:xpath('.//*[contains(@class,"a-price")]'):text()
+    end
+    local amount=getPrice(priceText)
+    local qtyText=grid:xpath(
+      './/*[contains(@class,"item-view-qty") or contains(@class,"od-item-view-qty")]'
+    ):text()
+    local qty=getQtyNew(qtyText)
+    if amount == invalidPrice then
+      order.invalidArticles=true
+      return
+    end
+    table.insert(order.orderPositions,{purpose=purpose,amount=amount,qty=qty})
+    order.orderSum=order.orderSum+amount*qty
+  end)
+end
+
+--- Gesamtsumme on UFF pages: retail summary rows, else labeled plain text.
+function getTotalsFromUffDetails(uffRoot)
+  local fromRows=getTotalsFromDetails(uffRoot)
+  if fromRows ~= invalidPrice then
+    return fromRows
+  end
+  local text=uffRoot:text()
+  if type(text) ~= 'string' or text == '' then
+    return invalidPrice
+  end
+  local patterns={
+    "Gesamtsumme%s+([€EUR%s%d%.,]+)",
+    "Grand Total%s+([€EUR%s%d%.,]+)",
+    "Order Total%s+([€EUR%s%d%.,]+)",
+    "Bestellsumme%s+([€EUR%s%d%.,]+)",
+  }
+  for _,pattern in ipairs(patterns) do
+    local amountText=string.match(text, pattern)
+    if amountText ~= nil then
+      local amount=getPrice(amountText)
+      if amount ~= invalidPrice then
+        return amount
+      end
+    end
+  end
+  return invalidPrice
+end
+
+--- UFF date: retail anchors first, else plain DE/EN date tokens in page text.
+function getOrderDateFromUffDetails(uffRoot)
+  local date,source,diagnostics=getOrderDateFromDetails(uffRoot)
+  if date ~= invalidDate then
+    return date,source,diagnostics
+  end
+  local text=uffRoot:text()
+  if type(text) == 'string' and text ~= '' then
+    local patterns={"%d+%.%s+%S+%s+%d%d%d%d","%d+%s+%S+%s+%d%d%d%d"}
+    for _,pattern in ipairs(patterns) do
+      for candidate in string.gmatch(text, pattern) do
+        local parsed=getDate(candidate)
+        if parsed ~= invalidDate then
+          return parsed,"uff-text-date",diagnostics
+        end
+      end
+    end
+  end
+  return invalidDate,source,diagnostics
+end
+
+--- Apply a parsed retail or UFF details root to the order record.
+-- @return boolean true when details count as successfully resolved
+function applyParsedOrderDetailsRoot(order, orderDetails, layout)
+  local hadPositionsBeforeParse=orderHasPositions(order)
+  local date,orderDateSource,orderDateDiagnostics
+  if layout == "uff" then
+    date,orderDateSource,orderDateDiagnostics=getOrderDateFromUffDetails(orderDetails)
+  else
+    date,orderDateSource,orderDateDiagnostics=getOrderDateFromDetails(orderDetails)
+  end
+  if date == invalidDate then
+    return resolveOrderDetailsWithoutDate(order, orderDetails, orderDateDiagnostics)
+  end
+  order.bookingDate=date
+  if orderDateSource ~= "data-component=orderDate" then
+    logDebug("getOrderDetails alternate order date",order.orderCode,
+      orderDateSource, layout)
+  end
+
+  if isUnbilledCancellation(orderDetails) then
+    order.unbilledCancel=true
+  else
+    order.unbilledCancel=nil
+  end
+
+  local orderTotal
+  if layout == "uff" then
+    orderTotal=getTotalsFromUffDetails(orderDetails)
+  else
+    orderTotal=getTotalsFromDetails(orderDetails)
+  end
+  if order.unbilledCancel then
+    order.orderTotal=0
+  elseif orderTotal ~= invalidPrice then
+    order.orderTotal=orderTotal
+  end
+
+  getPositionsFromDetails(orderDetails,order)
+  if layout == "uff" and not orderHasPositions(order) then
+    getPositionsFromUffDetails(orderDetails,order)
+  end
+  if order.invalidArticles ~= nil then
+    order.orderPositions={}
+    order.returnedPositions={}
+    order.orderSum=0
+    order.invalidArticles=nil
+  end
+  -- UFF item pages often omit the summary block. Use positions as total only when
+  -- no prior reliable Gesamtsumme exists (never shrink a known orderTotal on rescan).
+  if layout == "uff"
+      and not order.unbilledCancel
+      and orderTotal == invalidPrice
+      and order.orderSum > 0
+      and (type(order.orderTotal) ~= 'number' or order.orderTotal <= 0) then
+    order.orderTotal=order.orderSum
+  end
+  order.returnActivity=orderDetailsHasReturnActivity(orderDetails)
+  order.summaryExtras=getSummaryExtrasFromDetails(orderDetails)
+  if config.debug then
+    debugOrderTotals(order)
+  end
+  if not hadPositionsBeforeParse and orderHasPositions(order) then
+    -- Empty/failed parse must not permanently block a later real position emit.
+    clearOrderEmittedFlags(order, true)
+  end
+  if not order.unbilledCancel then
+    getRefundFromDetails(orderDetails,order)
+  end
+  getOrderaddress(orderDetails,order)
+  order.mandateReference=getPaymentMethod(orderDetails)
+  order.detailsParsed=true
+  scheduleNextDetailsDate(order, os.time())
+  return true
+end
+
+--- Parse one HTML response: retail `#orderDetails` or Fresh `#uff-order-details`.
+-- @return boolean|nil true/false when handled; nil when neither root is usable
+function tryParseOrderDetailsHtml(order, html)
+  if html == nil then
+    return nil
+  end
+  local orderDetails=html:xpath('//div[contains(@id,"orderDetails")]')
+  if orderDetails:text() ~= "" then
+    return applyParsedOrderDetailsRoot(order, orderDetails, "retail")
+  end
+  local uffRoot=getUffOrderDetailsRoot(html)
+  if uffRoot ~= nil then
+    logDebug("getOrderDetails uff layout",order.orderCode)
+    return applyParsedOrderDetailsRoot(order, uffRoot, "uff")
+  end
+  return nil
+end
+
 --- @function getOrderDetails
 -- Fetches and parses an order's "Bestelldetails" page (2024+ layout). The order
 -- list no longer exposes per-order data (the cards are client-side encrypted),
 -- so the details page is the source of truth for date, total, items and address.
+-- Amazon Fresh redirects to `/uff/...` (`#uff-order-details`); that layout is
+-- parsed here so incomplete harvest does not stick forever (#29).
 -- @param #order order
 -- @return
 --
 function getOrderDetails(order)
   debugBuffer.context=order.orderCode
-  local parsed=false
   if order.detailsUrl == nil or order.detailsUrl == "" then
     order.detailsUrl=buildDetailsUrl(order.orderCode)
   end
@@ -3431,61 +3646,27 @@ function getOrderDetails(order)
     debugBuffer.context=''
     return false
   end
-  local orderDetails=html:xpath('//div[contains(@id,"orderDetails")]')
-  if orderDetails:text() ~= "" then
-    local hadPositionsBeforeParse=orderHasPositions(order)
-    local date,orderDateSource,orderDateDiagnostics=getOrderDateFromDetails(orderDetails)
-    if date == invalidDate then
-      local resolved=resolveOrderDetailsWithoutDate(
-        order, orderDetails, orderDateDiagnostics)
-      debugBuffer.context=''
-      return resolved
-    end
-    order.bookingDate=date
-    if orderDateSource ~= "data-component=orderDate" then
-      logDebug("getOrderDetails alternate order date",order.orderCode,
-        orderDateSource)
-    end
 
-    if isUnbilledCancellation(orderDetails) then
-      order.unbilledCancel=true
-    else
-      order.unbilledCancel=nil
+  local parsed=tryParseOrderDetailsHtml(order, html)
+  if parsed == nil
+      and htmlLooksLikeUffOrderDetails(html)
+      and not string.find(order.detailsUrl, "/uff/", 1, true) then
+    order.detailsUrl=buildUffDetailsUrl(order.orderCode)
+    logDebug("getOrderDetails retry uff itemmod",order.orderCode)
+    html=connectShopWithCheck("GET",order.detailsUrl)
+    if html ~= nil then
+      parsed=tryParseOrderDetailsHtml(order, html)
     end
+  end
 
-    local orderTotal=getTotalsFromDetails(orderDetails)
-    if order.unbilledCancel then
-      order.orderTotal=0
-    elseif orderTotal ~= invalidPrice then
-      order.orderTotal=orderTotal
+  if parsed == nil then
+    -- Empty/unknown shells stay due (test_details_rescan). UFF markers without a
+    -- parseable root back off so Fresh cannot block Erstimport forever (#29).
+    if htmlLooksLikeUffOrderDetails(html) then
+      scheduleNextDetailsDate(order, os.time())
     end
-
-    getPositionsFromDetails(orderDetails,order)
-    if order.invalidArticles ~= nil then
-      order.orderPositions={}
-      order.returnedPositions={}
-      order.orderSum=0
-      order.invalidArticles=nil
-    end
-    order.returnActivity=orderDetailsHasReturnActivity(orderDetails)
-    order.summaryExtras=getSummaryExtrasFromDetails(orderDetails)
-    if config.debug then
-      debugOrderTotals(order)
-    end
-    if not hadPositionsBeforeParse and orderHasPositions(order) then
-      -- Empty/failed parse must not permanently block a later real position emit.
-      clearOrderEmittedFlags(order, true)
-    end
-    if not order.unbilledCancel then
-      getRefundFromDetails(orderDetails,order)
-    end
-    getOrderaddress(orderDetails,order)
-    order.mandateReference=getPaymentMethod(orderDetails)
-    order.detailsParsed=true
-    scheduleNextDetailsDate(order, os.time())
-    parsed=true
-  else
     logDebug("getOrderDetails no details",order.orderCode)
+    parsed=false
   end
   if html ~= nil then
     order.encodingRepairDone=true
