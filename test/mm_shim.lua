@@ -210,11 +210,21 @@ function M.loadPlugin(path, localStorage, hostOverrides)
         local f = assert(io.open(tmp, "wb"))
         f:write(pdfBytes)
         f:close()
-        local h = io.popen('pdftotext -layout "' .. tmp .. '" - 2>/dev/null')
+        local h = io.popen('command -v pdftotext >/dev/null && pdftotext -layout "' .. tmp .. '" - 2>/dev/null')
         local text = h and h:read("*a") or ""
         if h then h:close() end
         os.remove(tmp)
-        return text or ""
+        if type(text) == "string" and text:gsub("%s", "") ~= "" then
+          return text
+        end
+        -- Fallback without poppler: synthetic fixtures store text as PDF literals.
+        local parts = {}
+        for lit in pdfBytes:gmatch("%(([^\\)]-)%)") do
+          if lit:match("%S") then
+            table.insert(parts, lit)
+          end
+        end
+        return table.concat(parts, "\n")
       end,
     }
   end
