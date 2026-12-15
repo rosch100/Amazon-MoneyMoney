@@ -3895,6 +3895,10 @@ function assignSubAccountMeta(order, subAccountLabel, kind)
   end
   if type(mmNumber) == 'string' and mmNumber ~= '' then
     order.accountNumber=mmNumber
+  elseif (order.accountNumber == nil or order.accountNumber == '')
+      and type(subAccountLabel) == 'string' and subAccountLabel ~= '' then
+    -- Harvest label until ListAccounts discovery supplies AO.<customerId>.
+    order.accountNumber=subAccountLabel
   end
 end
 
