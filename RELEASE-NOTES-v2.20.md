@@ -28,7 +28,14 @@ Erstattungen korrekt buchen.
 1. MoneyMoney-**Beta**, Signaturprüfung für unsignierte Erweiterungen aus.
 2. `amazon-bestellungen.lua` 2.20 verlinken (`./link_ext.sh`) oder aus
    dem Release kopieren.
-3. Konto mit einer Bestellung aus mehreren Artikeln abrufen, bei der ein
-   Artikel storniert wurde.
+3. Mit Standardeinstellungen (`keepStorno=false`, `ledgerMode=normal`)
+   ein Konto abrufen, dessen Bestellung noch nicht importiert ist und bei
+   der ein Artikel storniert wurde. Wurde die Bestellung schon importiert,
+   die betroffenen Umsätze in MoneyMoney löschen, `resetCache` auf einen
+   neuen Wert setzen und die Historie neu einlesen (siehe Kontonotizen
+   in der README).
 4. Erwartung: Der stornierte Artikel erscheint nicht als Kauf; die
-   Buchungen ergeben die von Amazon berechnete Summe.
+   Buchungen ergeben die von Amazon berechnete Summe. Mit
+   `keepStorno=true` erscheint er stattdessen mit einer ausgleichenden
+   Storno-Zeile; mit `ledgerMode=mix` kommen die üblichen
+   Gegenbuchungen hinzu.

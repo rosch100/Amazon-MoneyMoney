@@ -98,8 +98,12 @@ do
     <div data-component="shipmentStatus"><h4 class="od-status-message"><span>Zugestellt</span></h4></div>
   </div>
   <div class="od-line-item-row">
+    <span class="od-line-item-row-label">Versandkosten:</span>
+    <span class="od-line-item-row-content">EUR 4,99</span>
+  </div>
+  <div class="od-line-item-row">
     <span class="od-line-item-row-label a-text-bold">Gesamtsumme:</span>
-    <span class="od-line-item-row-content a-text-bold">EUR 17,00</span>
+    <span class="od-line-item-row-content a-text-bold">EUR 21,99</span>
   </div>
 </div>
 ]]
@@ -109,22 +113,25 @@ do
   assert(#order.orderPositions == 2,
     "only billed items are purchase positions, got " .. tostring(#order.orderPositions))
   assert(order.orderSum == 1700, "orderSum nets billed items only, got " .. tostring(order.orderSum))
-  assert(order.orderTotal == 1700, "orderTotal stays the billed total, got " .. tostring(order.orderTotal))
+  assert(order.orderTotal == 2199, "orderTotal stays the billed total, got " .. tostring(order.orderTotal))
   assert(type(order.cancelledPositions) == "table" and #order.cancelledPositions == 1,
     "cancelled item recorded separately")
   assert(order.cancelledPositions[1].amount == 500, "cancelled item amount 5,00")
 
   local txs = emitOrder(order)
-  assert(math.abs(sumAmounts(txs) - (-17)) < 0.001,
-    "default emit nets to billed total -17, got " .. names(txs))
+  assert(math.abs(sumAmounts(txs) - (-21.99)) < 0.001,
+    "default emit nets to billed total -21,99, got " .. names(txs))
   assert(findByName(txs, "Artikel B") == nil, "cancelled item not emitted by default")
+  assert(findByName(txs, "Versandkosten") ~= nil, "billed shipping stays booked")
 
   setKeepStorno(true)
   order.emittedAccounts = nil
   local kept = emitOrder(order)
   setKeepStorno(false)
   assert(findByName(kept, "Artikel B") ~= nil, "keepStorno shows the cancelled item")
-  assert(math.abs(sumAmounts(kept) - (-17)) < 0.001,
+  assert(findByName(kept, "Versandkosten") ~= nil,
+    "keepStorno keeps genuinely billed shipping, got " .. names(kept))
+  assert(math.abs(sumAmounts(kept) - (-21.99)) < 0.001,
     "keepStorno cancelled item is offset by Storno line, got " .. names(kept))
 end
 
@@ -145,6 +152,10 @@ do
     </div>
   </div>
   <div class="od-line-item-row">
+    <span class="od-line-item-row-label">Versandkosten:</span>
+    <span class="od-line-item-row-content">EUR 4,99</span>
+  </div>
+  <div class="od-line-item-row">
     <span class="od-line-item-row-label a-text-bold">Gesamtsumme:</span>
     <span class="od-line-item-row-content a-text-bold">EUR 6,70</span>
   </div>
@@ -160,8 +171,9 @@ do
   local kept = emitOrder(order)
   setKeepStorno(false)
   assert(findByName(kept, "Artikel X") ~= nil, "keepStorno shows the unbilled item")
+  assert(findByName(kept, "Versandkosten") ~= nil, "keepStorno shows the shipping line")
   assert(math.abs(sumAmounts(kept)) < 0.001,
-    "keepStorno whole-order unbilled nets to 0, got " .. names(kept))
+    "keepStorno whole-order unbilled nets to 0 incl. shipping, got " .. names(kept))
 end
 
 ------------------------------------------------------------------ #5 MULTI SHIPPING VAT

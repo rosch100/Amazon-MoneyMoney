@@ -2747,6 +2747,7 @@ function emitPurchaseLines(ctx, order, orderCode)
     local extras, leftover=resolvedSummaryExtras(order)
     -- Match item positions (bookingDate+1) so Mix nets extras on the same calendar day.
     local purchaseBookingDate=order.bookingDate+1
+    local extrasCents=0
     for _,extra in ipairs(extras) do
       if extra.amount ~= 0 then
         table.insert(ctx.transactions, makeAccountTransaction(
@@ -2756,19 +2757,29 @@ function emitPurchaseLines(ctx, order, orderCode)
           extra.amount/ctx.divisor,
           purchaseBookingDate
         ))
+        extrasCents=extrasCents+extra.amount
         didEmit=true
       end
     end
-    -- keepStorno on unbilled cancel: the cancelled items (excluded from the
-    -- purchase sum, #36) are offset here; legacy whole-order pages whose
-    -- items stayed in the sum use the leftover instead (not Bestelldifferenz).
+    -- keepStorno on unbilled cancel: offset what was emitted for the cancelled
+    -- part (#36). Whole-order unbilled also offsets the emitted extras (legacy
+    -- pages keep items in orderSum, new pages in cancelledPositions), while a
+    -- partial cancel keeps its genuinely billed extras booked.
     local cancelledCents=positionsCents(order.cancelledPositions)
-    if config.keepStorno and cancelledCents > 0 then
+    local offsetCents=nil
+    if config.keepStorno then
+      if order.unbilledCancel then
+        offsetCents=math.max(tonumber(order.orderSum) or 0, cancelledCents)+extrasCents
+      elseif cancelledCents > 0 then
+        offsetCents=cancelledCents
+      end
+    end
+    if offsetCents ~= nil and offsetCents ~= 0 then
       table.insert(ctx.transactions, makeAccountTransaction(
         order,
         orderCode,
         const.stornoText,
-        -cancelledCents/ctx.divisor,
+        -offsetCents/ctx.divisor,
         purchaseBookingDate
       ))
       didEmit=true
