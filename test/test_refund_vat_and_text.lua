@@ -241,4 +241,28 @@ do
   assert(pending.refundTransactions[dateKey][1509] ~= nil, "gross leaf registered")
 end
 
+print("== gross partial refund equal to returned gross stays unchanged ==")
+do
+  local order = parseOrder("303-gross-partial",
+    itemBlock("Behaltener Artikel", "1,90", false)
+      .. itemBlock("Zurueckgegebener Artikel", "10,00", true),
+    summaryRow("Summe der Erstattung", "10,00")
+      .. summaryRow("Gesamtsumme:", "1,90"))
+  assert(env.adjustmentCreditCents(order) == 1000,
+    "gross refund 10,00 for returned goods 10,00 stays 10,00, got "
+      .. tostring(env.adjustmentCreditCents(order)))
+end
+
+print("== refund equal to returned gross is not grossed up to a coincidental billed total ==")
+do
+  local order = parseOrder("303-gross-billed-coincidence",
+    itemBlock("Kleinkram", "0,70", false)
+      .. itemBlock("Buch Artikel", "10,00", true),
+    summaryRow("Summe der Erstattung", "10,00")
+      .. summaryRow("Gesamtsumme:", "10,70"))
+  assert(env.adjustmentCreditCents(order) == 1000,
+    "10,00 at 7 % would match the 10,70 billed total by coincidence; refund stays 10,00, got "
+      .. tostring(env.adjustmentCreditCents(order)))
+end
+
 print("test_refund_vat_and_text OK")

@@ -3436,11 +3436,12 @@ end
 -- and the order total are gross (303-7172429-9548350: 12,68 net vs. 15,09
 -- gross). Gross the refund up only when a statutory VAT rate reproduces a
 -- known gross reference (returned goods or billed total) to the cent (±1 ct),
--- mirroring grossUpShippingToTotal. Already-gross refund rows never match a
--- reference after grossing up and stay unchanged.
+-- mirroring grossUpShippingToTotal. A refund row already equal to the
+-- returned gross is taken unchanged, even when its grossed-up value would
+-- coincidentally match the billed total of a multi-item order.
 function grossUpRefundToGross(order, amountCents)
   local amount=tonumber(amountCents)
-  if amount == nil or amount <= 0 then
+  if amount == nil or amount <= 0 or amount == effectiveReturnedCents(order) then
     return amountCents
   end
   local references={effectiveReturnedCents(order), billedOrderCents(order)}

@@ -13,9 +13,11 @@ und mit dem Produkttext gebucht.
   waren. Jetzt wird die Erstattung nur dann um den gesetzlichen
   MwSt-Satz (19 % oder 7 %) auf brutto hochgerechnet, wenn der
   hochgerechnete Betrag centgenau dem Wert der zurückgegebenen Artikel
-  oder der Bestellsumme entspricht. Bereits brutto ausgewiesene
-  Erstattungen (zum Beispiel mit einbehaltenen Rücksendekosten) bleiben
-  unverändert.
+  oder der Bestellsumme entspricht. Eine Erstattung, die bereits dem
+  Bruttowert der zurückgegebenen Artikel entspricht, bleibt immer
+  unverändert; ebenso bleiben brutto ausgewiesene Erstattungen mit
+  einbehaltenen Rücksendekosten unverändert, solange der
+  hochgerechnete Betrag keine bekannte Bruttosumme centgenau trifft.
 - Gutschrift-Text: Erstattungen zeigen jetzt denselben Buchungstext wie
   der Kauf (Produkttitel der zurückgegebenen Artikel), statt „Erstattung
   für Bestellung …“ mit der Bestellnummer. Die Bestellnummer bleibt in
@@ -29,10 +31,17 @@ und mit dem Produkttext gebucht.
 2. `amazon-bestellungen.lua` 2.21 verlinken (`./link_ext.sh`) oder aus
    dem Release kopieren.
 3. Bereits gebuchte falsche Gutschriften korrigiert die Erweiterung nicht
-   von selbst (das wäre eine Doppelbuchung). Betroffene Kauf- und
-   Erstattungsbuchungen in MoneyMoney löschen, `resetCache` in den
-   Kontonotizen auf einen neuen Wert setzen und die Historie neu
-   einlesen (siehe Kontonotizen in der README).
+   von selbst (das wäre eine Doppelbuchung). Zum Korrigieren in
+   MoneyMoney **alle** Buchungen mit dem alten Text „Erstattung für
+   Bestellung …“ löschen (Suche nach „Erstattung für Bestellung“;
+   Kaufbuchungen mit Produkttitel können stehen bleiben), danach
+   `resetCache` in den Kontonotizen auf einen neuen Wert setzen und die
+   Historie neu einlesen (siehe Kontonotizen in der README). Wichtig:
+   Alle Gutschriften erhalten beim Neueinlesen den neuen Produkttext —
+   stehen gelassene alte Gutschriften würden sonst als neue Buchungen
+   erkannt und doppelt erscheinen. Bei einer Rückkehr zu einer älteren
+   Version entsprechend die mit 2.21 importierten Gutschriften löschen,
+   bevor die Historie neu eingelesen wird.
 4. Erwartung am Beispiel 303-7172429-9548350: Kauf −15,09 € und
    Gutschrift +15,09 €, beide mit dem Produkttitel als Text. Mit
    Standardeinstellungen (`keepStorno=false`) erscheint eine vollständig
