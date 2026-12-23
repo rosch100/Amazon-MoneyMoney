@@ -112,4 +112,21 @@ do
   assert(passwordGets(gets) == 1, "password link must be opened only once, got " .. passwordGets(gets))
 end
 
+-- 5) GET des Passwort-Links liefert direkt wieder die Passkey-Seite: Einmal-Schutz greift.
+do
+  local env, gets = newLogin({ mm.HTML(passkeyHtml(true)) })
+  local baseGet = env.connectShop
+  env.connectShop = function(method, url)
+    local page = baseGet(method, url)
+    if tostring(url):find("selectedChallengeType=password", 1, true) then
+      return mm.HTML(passkeyHtml(true))
+    end
+    return page
+  end
+  local res = login(env)
+  assert(type(res) == "string" and res:find("erneut", 1, true),
+    "loop guard message expected, got: " .. tostring(res))
+  assert(passwordGets(gets) == 1, "password link must be opened only once, got " .. passwordGets(gets))
+end
+
 print("test_login_passkey_password_fallback OK")

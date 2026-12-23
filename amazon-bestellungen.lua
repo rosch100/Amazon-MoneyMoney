@@ -9491,6 +9491,8 @@ function loginSteps (protocol, bankCode, step, credentials, interactive)
       if html == nil then
         return failMissingLoginPage("Passkey")
       end
+      -- Neuer Durchlauf, damit eine erneute Passkey-Seite den Einmal-Schutz trifft.
+      leaveLoginLoop=false
     end
 
     -- $x('//div[@id="auth-error-message-box"]')
