@@ -23,6 +23,17 @@ Normalmodus nicht mehr als Kauf gebucht.
   zusätzlich gutgeschrieben; das Paar blieb sichtbar. Jetzt gilt:
   Im Normalmodus (`keepStorno=false`) erscheint nur der behaltene
   Artikel; mit `keepStorno=true` erscheinen Kauf und Erstattung.
+- Firmenkonten (Business) zeigen in den Bestelldetails keine
+  Pop-Links; dort wird der zurückgegebene Artikel jetzt an seinem
+  geleerten Rückgabe-Berechtigungsblock erkannt (behaltene Artikel
+  zeigen die Frist „Zeitraum für Rückgabe endet am …“). Um Fehlgriffe
+  bei alten Bestellungen zu vermeiden, wird nur dann umklassifiziert,
+  wenn die Kandidaten-Summe eindeutig zur Erstattungssumme passt
+  (Differenz durch Rabatte/Versand und einbehaltene Rücksendekosten
+  bis 4,90 € erklärt); bei Gleichständen bleibt alles wie bisher.
+  Beispiele: 303-0995274-7159560 (74,99 € behalten, 49,99 €
+  zurückgegeben), 028-1428809-7345914, 028-8846313-9399502 und
+  306-9921330-5157127 (drei zurückgegebene Artikel).
 - Behaltene Artikel einer Teilrückgabe werden nicht mehr
   unterdrückt, wenn der Rückgabewert höher ist als die Summe der
   behaltenen Artikel (etwa 27,19 € Rückgabe bei 26,99 € behalten
@@ -44,6 +55,7 @@ Normalmodus nicht mehr als Kauf gebucht.
 4. Erwartung an den Beispielen: 303-8830997-9895501 erscheint mit
    nur dem behaltenen Artikel über 26,99 €; 028-4814939-7918761
    ohne den zurückgegebenen Artikel über 14,99 € und ohne dessen
-   Erstattung. Der Saldo am Beispiel 303-8830997-9895501 bleibt
+   Erstattung; bei den Business-Beispielen erscheint jeweils nur der
+   behaltene Artikel (303-0995274-7159560: 74,99 €). Der Saldo am Beispiel 303-8830997-9895501 bleibt
    −26,99 € wie bisher; die Gutschein-Buchung über 4,05 € wird
    weiterhin nicht erzeugt (bestehende Semantik).
