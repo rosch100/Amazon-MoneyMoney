@@ -165,4 +165,93 @@ do
     "refund leaf must be marked emitted after excess path")
 end
 
+-- Live layout (303-8830997-9895501, checked in browser): the return-status
+-- link sits in shipmentConnections outside the item grids, and the returned
+-- item's pop link carries returnUnitMappingId. The kept item has a pop link
+-- without the mapping (return eligibility only) and must stay a purchase.
+local mappingFixtureHtml = [[
+<div id="orderDetails">
+  <div data-component="orderDate">22. Juli 2026</div>
+  <div data-component="shipmentsRightGrid">
+    <div class="shipmentConnections">
+      <a href="/spr/returns/prep?orderId=303-8830997-9895501">Status der Rücksendung/Erstattung</a>
+    </div>
+  </div>
+  <div class="a-fixed-left-grid-inner">
+    <div data-component="purchasedItemsRightGrid">
+      <div data-component="itemTitle">Artikel A behalten</div>
+      <div data-component="unitPrice"><span class="a-offscreen">EUR 26,99</span></div>
+    </div>
+    <a href="/your-orders/pop/x?itemId=A">Artikel verwalten</a>
+  </div>
+  <div class="a-fixed-left-grid-inner">
+    <div data-component="purchasedItemsRightGrid">
+      <div data-component="itemTitle">Artikel B zurueckgegeben</div>
+      <div data-component="unitPrice"><span class="a-offscreen">EUR 27,19</span></div>
+    </div>
+    <a href="/your-orders/pop/y?itemId=B&amp;returnUnitMappingId=unit-42">Deinen Artikel anzeigen</a>
+  </div>
+  <div class="od-line-item-row">
+    <span class="od-line-item-row-label a-text-bold">Gesamtsumme:</span>
+    <span class="od-line-item-row-content a-text-bold">EUR 54,18</span>
+  </div>
+  <div class="od-line-item-row">
+    <span class="od-line-item-row-label">Summe der Erstattung</span>
+    <span class="od-line-item-row-content">EUR 27,19</span>
+  </div>
+</div>
+]]
+
+local function parseMappingHtml()
+  env.connectShopWithCheck = function() return mm.HTML(mappingFixtureHtml) end
+  local order = {
+    orderCode = "303-8830997-9895501",
+    orderPositions = {},
+    orderSum = 0,
+    orderTotal = 0,
+    bookingDate = bookingDate,
+    detailsDate = 0,
+    subAccountKind = "business",
+  }
+  env.getOrderDetails(order)
+  return order
+end
+
+print("== returnUnitMappingId marks returned item, eligibility pop does not ==")
+do
+  env.applyAccountAttribute("keepStorno", "false")
+  local order = parseMappingHtml()
+  assert(#order.orderPositions == 1, "kept item only, got " .. tostring(#order.orderPositions))
+  assert(order.orderPositions[1].amount == 2699, "kept item stays purchase at 26,99")
+  assert(#order.returnedPositions == 1, "mapping item stored as returned, got " .. tostring(#(order.returnedPositions or {})))
+  assert(order.returnedPositions[1].amount == 2719, "returned item gross 27,19")
+  assert(env.compactPartialReturnCents(order).netExpenseCents == 0, "refund fully covers returned item")
+  local txs = emitOrder(order)
+  assert(#txs == 1, "default emits kept item only, got " .. names(txs))
+  assert(math.abs(txs[1].amount - (-26.99)) < 0.001, "kept item -26,99, got " .. names(txs))
+end
+
+print("== keepStorno shows mapping-returned item and refund ==")
+do
+  env.applyAccountAttribute("keepStorno", "true")
+  local order = parseMappingHtml()
+  local txs = emitOrder(order)
+  env.applyAccountAttribute("keepStorno", "false")
+  local refunds, returnedItems, keptItems = 0, 0, 0
+  for _, tx in ipairs(txs) do
+    if tx.amount > 0 then
+      refunds = refunds + 1
+      assert(math.abs(tx.amount - 27.19) < 0.001, "refund +27,19")
+    elseif (tx.name or ""):find("Artikel B", 1, true) then
+      returnedItems = returnedItems + 1
+      assert(math.abs(tx.amount - (-27.19)) < 0.001, "returned item -27,19")
+    elseif (tx.name or ""):find("Artikel A", 1, true) then
+      keptItems = keptItems + 1
+    end
+  end
+  assert(keptItems == 1, "keepStorno emits kept item, got " .. names(txs))
+  assert(returnedItems == 1, "keepStorno emits returned item, got " .. names(txs))
+  assert(refunds == 1, "keepStorno emits refund, got " .. names(txs))
+end
+
 print("test_partial_return OK")

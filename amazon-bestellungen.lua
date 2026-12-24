@@ -1291,7 +1291,7 @@ end
 local baseurl='https://www'..const.domain
 
 -- NOTE: version must be a Lua number (no letters).
-WebBanking{version  = 2.26,
+WebBanking{version  = 2.27,
   url         = baseurl,
   services    = const.services,
   description = const.description}
@@ -2456,7 +2456,10 @@ function purchasePositionsCents(order)
   if type(order) ~= 'table' then
     return 0
   end
-  return positionsCents(order.orderPositions)
+  -- All purchased positions: kept items plus returned ones (the parser
+  -- splits them). Comparing returned gross against kept-only would treat
+  -- a partial return pricier than the kept items as a full return.
+  return positionsCents(order.orderPositions) + returnedPositionsCents(order)
 end
 
 --- Return/refund activity on the order (details page or returned items).
@@ -3663,7 +3666,8 @@ function isUnbilledCancelledItemRow(item)
 end
 
 --- @function isReturnedOrderItemRow
--- Returned items keep a return-status link; refund is booked via getRefundFromDetails.
+-- Returned items keep a return-status link (older layout) or a pop link with
+-- returnUnitMappingId (current layout); refund is booked via getRefundFromDetails.
 function isReturnedOrderItemRow(item)
   if item == nil then
     return false
@@ -3672,10 +3676,11 @@ function isReturnedOrderItemRow(item)
   if grid == nil then
     return false
   end
-  -- Only a return-status link marks this item as returned; the generic
-  -- "Rückgabe oder Widerruf" eligibility CTA does not (see orderDetailsHasReturnActivity).
+  -- Only a return-status link or a returnUnitMappingId pop link marks this
+  -- item as returned; the generic "Rückgabe oder Widerruf" eligibility CTA
+  -- (pop link without mapping) does not (see orderDetailsHasReturnActivity).
   if grid:xpath(
-    './/a[contains(@href,"returns/status") or contains(@href,"return-status")]'
+    './/a[contains(@href,"returns/status") or contains(@href,"return-status") or contains(@href,"returnUnitMappingId")]'
   ):length() > 0 then
     return true
   end

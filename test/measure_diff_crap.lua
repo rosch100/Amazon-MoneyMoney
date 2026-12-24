@@ -103,6 +103,9 @@ local targets = {
   "staleNetPredecessors",
   "registerExplicitRefundTransaction",
   "getRefundFromDetails",
+  "isReturnedOrderItemRow",
+  "purchasePositionsCents",
+  "orderHasKeptPurchaseItems",
 }
 
 local function extractFunction(name)
