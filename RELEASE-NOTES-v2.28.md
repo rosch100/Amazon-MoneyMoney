@@ -31,9 +31,14 @@ nicht mehr fälschlich als Rückgabe verbucht.
 2. `amazon-bestellungen.lua` 2.28 verlinken (`./link_ext.sh`) oder aus
    dem Release kopieren.
 3. Bereits erzeugte Buchungen korrigiert die Erweiterung nicht von
-   selbst. Am Beispiel 305-5686988-3710730 in MoneyMoney die
-   Buchungen über −309,95 € (Viewsonic) und +14,63 €
-   (Monitorhalterung) löschen, danach `resetCache` in den
-   Kontonotizen auf einen neuen Wert setzen und die Historie neu
-   einlesen. Erwartung: nur die beiden behaltenen Artikel
-   (suptek 22,89 €, Philips 222,94 €) erscheinen.
+   selbst. Am Beispiel 305-5686988-3710730 in MoneyMoney alle
+   Buchungen dieser Bestellung löschen, deren Betrag oder Text sich
+   beim Neuimport ändert — bei der Buchungsart `normal` die Zeilen
+   über −309,95 € (Viewsonic) und +14,63 € (Monitorhalterung), bei
+   `mix` auch die Gegenbuchung („Amazon Gegenbuchung“) dieser
+   Bestellung, bei `monthly` und `yearly` zusätzlich die alten
+   Sammelbuchungen (siehe „Falsche Beträge oder Texte korrigieren“
+   in der README). Danach `resetCache` in den Kontonotizen auf
+   einen neuen Wert setzen und die Historie neu einlesen.
+   Erwartung: nur die beiden behaltenen Artikel (suptek 22,89 €,
+   Philips 222,94 €) erscheinen.
